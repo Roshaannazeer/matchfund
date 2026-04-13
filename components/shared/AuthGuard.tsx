@@ -3,22 +3,23 @@
 /**
  * AuthGuard — client-side protection layer.
  *
- * The middleware.ts handles server-side redirects via the `isLoggedIn` cookie.
+ * middleware.ts handles server-side redirects via the `isLoggedIn` cookie.
  * This component handles the client-side hydration gap: on first mount it
- * checks for a stored refreshToken and attempts a silent token refresh if the
- * in-memory accessToken is missing (e.g. page reload clears Zustand state).
+ * checks for a stored refreshToken and attempts a silent refresh if the
+ * in-memory accessToken is gone (e.g. page reload cleared Zustand state).
  */
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuthStore } from '@/store/auth.store';
 import { authService } from '@/services/auth.service';
+import type { User } from '@/types';
 
 export default function AuthGuard({ children }: { children: React.ReactNode }) {
-  const router       = useRouter();
-  const accessToken  = useAuthStore((s) => s.accessToken);
-  const setAuth      = useAuthStore((s) => s.setAuth);
-  const clearAuth    = useAuthStore((s) => s.clearAuth);
+  const router      = useRouter();
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const setAuth     = useAuthStore((s) => s.setAuth);
+  const clearAuth   = useAuthStore((s) => s.clearAuth);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
@@ -38,14 +39,24 @@ export default function AuthGuard({ children }: { children: React.ReactNode }) {
 
       try {
         const tokens = await authService.refresh(refreshToken);
-        // Persist new tokens
-        const { useAuthStore: store } = await import('@/store/auth.store');
-        store.getState().setAccessToken(tokens.accessToken);
+
+        // Restore user from localStorage (saved on login/register)
+        const raw  = localStorage.getItem('user');
+        const user: User | null = raw ? (JSON.parse(raw) as User) : null;
+
+        if (user) {
+          setAuth(user, tokens.accessToken);
+        } else {
+          // Partial restore — no user data, but we have a valid token
+          useAuthStore.getState().setAccessToken(tokens.accessToken);
+        }
+
         localStorage.setItem('refreshToken', tokens.refreshToken);
         setReady(true);
       } catch {
         clearAuth();
         localStorage.removeItem('refreshToken');
+        localStorage.removeItem('user');
         document.cookie = 'isLoggedIn=; max-age=0; path=/';
         router.replace('/login');
       }

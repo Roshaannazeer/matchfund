@@ -77,26 +77,93 @@ export interface Match {
 
 // ── Profiles ───────────────────────────────────────────────────────────────
 
+export type FounderSector =
+  | 'fintech' | 'healthtech' | 'edtech' | 'saas' | 'ecommerce'
+  | 'ai-ml' | 'cleantech' | 'proptech' | 'legaltech' | 'deeptech' | 'other';
+
+export type FounderStage =
+  | 'idea' | 'pre-seed' | 'seed' | 'series-a' | 'series-b' | 'growth';
+
+export interface FounderProfilePayload {
+  startupName?:      string;
+  sector?:           FounderSector;
+  stage?:            FounderStage;
+  fundingRequested?: number;
+  location?:         string;
+  bio?:              string;
+  pitchDeckURL?:     string;
+  website?:          string;
+  linkedIn?:         string;
+  traction?: {
+    users?:   number;
+    revenue?: number;
+    mrr?:     number;
+  };
+  teamInfo?: {
+    size?:        number;
+    description?: string;
+  };
+}
+
+export interface ProfileCompleteness {
+  score:        number;
+  filledFields: number;
+  totalFields:  number;
+}
+
 export interface FounderProfile {
-  _id: string;
-  startupName: string;
-  sector: string;
-  stage: string;
-  fundingRequested: number;
-  location: string;
-  bio: string;
-  pitchDeckURL?: string;
+  _id:              string;
+  userId:           string;
+  startupName?:     string;
+  sector?:          FounderSector;
+  stage?:           FounderStage;
+  fundingRequested?: number;
+  location?:        string;
+  bio?:             string;
+  pitchDeckURL?:    string;
+  website?:         string;
+  linkedIn?:        string;
+  traction?: {
+    users?:   number;
+    revenue?: number;
+    mrr?:     number;
+  };
+  teamInfo?: {
+    size?:        number;
+    description?: string;
+  };
+  completeness?:    ProfileCompleteness;
+  createdAt?:       string;
+  updatedAt?:       string;
+}
+
+export interface InvestorProfilePayload {
+  firm?:              string;
+  bio?:               string;
+  website?:           string;
+  linkedIn?:          string;
+  industries?:        string[];
+  stagePreferences?:  FounderStage[];
+  checkSizeRange?:    { min?: number; max?: number };
+  geoPreferences?:    string[];
+  portfolioHighlights?: string[];
 }
 
 export interface InvestorProfile {
-  _id: string;
-  firm: string;
-  bio: string;
-  industries: string[];
-  stagePreferences: string[];
-  checkSizeRange: { min: number; max: number };
-  geoPreferences: string[];
-  linkedIn?: string;
+  _id:               string;
+  userId:            string;
+  firm?:             string;
+  bio?:              string;
+  website?:          string;
+  linkedIn?:         string;
+  industries:        string[];
+  stagePreferences:  FounderStage[];
+  checkSizeRange?:   { min?: number; max?: number };
+  geoPreferences:    string[];
+  portfolioHighlights: string[];
+  completeness?:     ProfileCompleteness;
+  createdAt?:        string;
+  updatedAt?:        string;
 }
 
 // ── Conversation ───────────────────────────────────────────────────────────

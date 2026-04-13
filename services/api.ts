@@ -1,4 +1,5 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
+import { useAuthStore } from '@/store/auth.store';
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:5000/api';
 
@@ -8,85 +9,94 @@ export const api = axios.create({
   baseURL: BASE_URL,
   timeout: 15_000,
   headers: { 'Content-Type': 'application/json' },
+  withCredentials: false,
 });
 
 // ── Request interceptor: attach access token ───────────────────────────────
 
 api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  // Access token lives in memory (imported lazily to avoid SSR issues)
-  if (typeof window !== 'undefined') {
-    // Dynamic import to break the circular dependency during SSR
-    const { useAuthStore } = require('@/store/auth.store');
-    const token = useAuthStore.getState().accessToken;
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
+  const token = useAuthStore.getState().accessToken;
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
+  console.log(`[API →] ${config.method?.toUpperCase()} ${config.baseURL}${config.url}`, config.data ?? '');
   return config;
 });
 
-// ── Response interceptor: auto-refresh on 401 ─────────────────────────────
+// ── Response interceptor: log + silent token refresh on 401 ───────────────
 
 let _isRefreshing = false;
-let _refreshQueue: Array<(token: string) => void> = [];
+let _pendingQueue: Array<(token: string) => void> = [];
 
-const processQueue = (token: string) => {
-  _refreshQueue.forEach((cb) => cb(token));
-  _refreshQueue = [];
+const drainQueue = (token: string) => {
+  _pendingQueue.forEach((resolve) => resolve(token));
+  _pendingQueue = [];
 };
 
 api.interceptors.response.use(
-  (res) => res,
+  (res) => {
+    console.log(`[API ←] ${res.status} ${res.config.url}`, res.data);
+    return res;
+  },
   async (error: AxiosError) => {
+    console.error(
+      `[API ✗] ${error.response?.status ?? 'NET'} ${error.config?.url}`,
+      error.response?.data ?? error.message
+    );
+
     const original = error.config as InternalAxiosRequestConfig & { _retry?: boolean };
 
+    // Only intercept 401s that haven't been retried yet
     if (error.response?.status !== 401 || original._retry) {
       return Promise.reject(error);
     }
 
-    // Skip refresh for auth endpoints themselves (avoids infinite loop)
+    // Never try to refresh on auth routes (avoids infinite loop)
     if (original.url?.includes('/auth/')) {
       return Promise.reject(error);
     }
 
     if (_isRefreshing) {
-      // Queue subsequent 401 requests until refresh resolves
-      return new Promise((resolve, reject) => {
-        _refreshQueue.push((token) => {
+      return new Promise((resolve) => {
+        _pendingQueue.push((token) => {
           original.headers.Authorization = `Bearer ${token}`;
           resolve(api(original));
         });
       });
     }
 
-    original._retry   = true;
-    _isRefreshing     = true;
+    original._retry = true;
+    _isRefreshing   = true;
 
     try {
-      const refreshToken = localStorage.getItem('refreshToken');
-      if (!refreshToken) throw new Error('No refresh token');
+      const storedRefresh = typeof window !== 'undefined'
+        ? localStorage.getItem('refreshToken')
+        : null;
 
-      const { data } = await axios.post(`${BASE_URL}/auth/refresh`, { refreshToken });
-      const { accessToken, refreshToken: newRefreshToken } = data.data;
+      if (!storedRefresh) throw new Error('No refresh token stored');
 
-      // Persist new tokens
-      const { useAuthStore } = require('@/store/auth.store');
+      const { data } = await axios.post(`${BASE_URL}/auth/refresh`, {
+        refreshToken: storedRefresh,
+      });
+
+      const { accessToken, refreshToken: newRefresh } = data.data;
+
       useAuthStore.getState().setAccessToken(accessToken);
-      localStorage.setItem('refreshToken', newRefreshToken);
+      localStorage.setItem('refreshToken', newRefresh);
 
-      // Retry queued requests with the new token
-      processQueue(accessToken);
+      drainQueue(accessToken);
 
       original.headers.Authorization = `Bearer ${accessToken}`;
       return api(original);
     } catch {
-      // Refresh failed — force logout
-      _refreshQueue = [];
-      const { useAuthStore } = require('@/store/auth.store');
+      _pendingQueue = [];
       useAuthStore.getState().clearAuth();
-      localStorage.removeItem('refreshToken');
-      document.cookie = 'isLoggedIn=; max-age=0; path=/';
-      window.location.href = '/login';
+      if (typeof window !== 'undefined') {
+        localStorage.removeItem('refreshToken');
+        localStorage.removeItem('user');
+        document.cookie = 'isLoggedIn=; max-age=0; path=/';
+        window.location.href = '/login';
+      }
       return Promise.reject(error);
     } finally {
       _isRefreshing = false;
@@ -94,17 +104,25 @@ api.interceptors.response.use(
   }
 );
 
-// ── Error helper ───────────────────────────────────────────────────────────
+// ── Error extraction ───────────────────────────────────────────────────────
 
-/** Extract a human-readable error message from any axios error. */
 export function extractError(err: unknown): string {
   if (axios.isAxiosError(err)) {
-    return (
-      (err.response?.data as { message?: string })?.message ??
-      err.message ??
-      'An unexpected error occurred'
-    );
+    const data = err.response?.data as Record<string, unknown> | undefined;
+
+    // Backend validation errors array: [{ message: '...' }]
+    if (Array.isArray(data?.errors) && data.errors.length > 0) {
+      const first = (data.errors as Array<{ message?: string }>)[0];
+      if (first?.message) return first.message;
+    }
+
+    // Standard message field
+    if (typeof data?.message === 'string' && data.message) {
+      return data.message;
+    }
+
+    return err.message ?? 'Something went wrong';
   }
   if (err instanceof Error) return err.message;
-  return 'An unexpected error occurred';
+  return 'Something went wrong';
 }
